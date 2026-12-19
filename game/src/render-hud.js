@@ -40,6 +40,22 @@ export function drawMono(ctx, text, x, y, size, color, align = 'left') {
   ctx.fillText(text, x, y);
 }
 
+/** A target label on its own dark pill, so it never melts into the aircraft behind it. */
+function drawPillLabel(ctx, text, x, y, size, color) {
+  ctx.save();
+  ctx.font = `700 ${size}px ${FONT_DISPLAY}`;
+  const w = ctx.measureText(text).width + 22;
+  ctx.fillStyle = 'rgba(8,14,24,0.78)';
+  roundedPanel(ctx, x - w / 2, y - size * 0.78, w, size * 1.56, size * 0.7);
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.restore();
+  drawLabel(ctx, text, x, y, size, color, 'center');
+}
+
 /** The full combat HUD for the storm frame and real flight. */
 export function drawFlightHud(ctx, state, mouse) {
   drawTargetBoxes(ctx, state);
@@ -402,7 +418,8 @@ export function drawTargetBoxes(ctx, state) {
   ctx.translate(-640, -400);
   for (const target of hostileTargets(state)) {
     const point = projectWorldPoint(state, target.x, target.y, target.altitudeFt);
-    if (!point || point.dist > 9000 || point.x < -30 || point.x > 1310 || point.y < -30 || point.y > 750) continue;
+    const bigTarget = target.kind === 'carrier' || target.kind === 'airship';
+    if (!point || point.dist > (bigTarget ? 13000 : 9000) || point.x < -30 || point.x > 1310 || point.y < -30 || point.y > 750) continue;
     const locked = state.lock.locked && state.lock.targetId === target.id;
     const locking = !locked && state.lock.targetId === target.id;
     const distLabel = point.dist >= 1000 ? `${(point.dist / 1000).toFixed(1)} km` : `${Math.round(point.dist)} m`;
@@ -443,14 +460,14 @@ export function drawTargetBoxes(ctx, state) {
           ctx.arc(point.x, boxY, half + 9, -Math.PI / 2, -Math.PI / 2 + state.lock.progress * Math.PI * 2);
           ctx.stroke();
         }
-        drawLabel(ctx, locked ? `LOCK ${distLabel}` : 'LOCKING…', point.x, boxY - half - 16, 16, locked ? HUD_COLORS.locked : HUD_COLORS.objective, 'center');
-        if (big) drawLabel(ctx, target.name, point.x, boxY + half + 16, 15, HUD_COLORS.text, 'center');
+        drawPillLabel(ctx, locked ? `LOCK ${distLabel}` : 'LOCKING…', point.x, boxY - half - 20, 16, locked ? HUD_COLORS.locked : HUD_COLORS.objective);
+        if (big) drawPillLabel(ctx, target.name, point.x, boxY + half + 20, 15, HUD_COLORS.text);
       } else {
         ctx.strokeStyle = HUD_COLORS.enemy;
         ctx.lineWidth = 2.6;
         ctx.strokeRect(point.x - half, boxY - half, half * 2, half * 2);
-        drawMono(ctx, distLabel, point.x, boxY + half + 14, 13, HUD_COLORS.enemy, 'center');
-        if (big) drawLabel(ctx, target.name, point.x, boxY - half - 15, 15, HUD_COLORS.enemy, 'center');
+        if (big) drawPillLabel(ctx, `${target.name} · ${distLabel}`, point.x, boxY - half - 19, 15, HUD_COLORS.enemy);
+        else drawMono(ctx, distLabel, point.x, boxY + half + 14, 13, HUD_COLORS.enemy, 'center');
       }
       // Damage bar under anything hurt.
       if (target.hp < target.maxHp) {

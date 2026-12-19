@@ -522,7 +522,7 @@ function stepMissiles(state, dt) {
     missile.x += Math.sin(missile.headingDeg * DEG) * COMBAT.missileSpeedMps * dt;
     missile.y -= Math.cos(missile.headingDeg * DEG) * COMBAT.missileSpeedMps * dt;
     missile.trail.push({ x: missile.x, y: missile.y, altitudeFt: missile.altitudeFt });
-    if (missile.trail.length > 42) missile.trail.shift();
+    if (missile.trail.length > 96) missile.trail.shift();
   }
   state.missiles = state.missiles.filter((m) => m.life > 0);
 }
@@ -538,7 +538,7 @@ function stepEnemyMissiles(state, dt) {
     missile.x += Math.sin(missile.headingDeg * DEG) * 300 * dt;
     missile.y -= Math.cos(missile.headingDeg * DEG) * 300 * dt;
     missile.trail.push({ x: missile.x, y: missile.y, altitudeFt: missile.altitudeFt });
-    if (missile.trail.length > 36) missile.trail.shift();
+    if (missile.trail.length > 72) missile.trail.shift();
     if (distanceM(missile.x, missile.y, pilot.x, pilot.y) < 95) {
       missile.life = 0;
       spawnExplosion(state, pilot.x, pilot.y, pilot.altitudeFt, 20);

@@ -44,7 +44,7 @@ export const SORTIES = [
   sortie(2, 'strike', 'night', 3, 15000),
   sortie(3, 'carrier', 'storm', 4, 17000),
   sortie(3, 'escort', 'golden', 4, 16000),
-  sortie(3, 'boss', 'dawn', 3, 22000),
+  sortie(3, 'carrier', 'dawn', 3, 22000),
   sortie(4, 'patrol', 'night', 5, 19000),
   sortie(4, 'rings', 'golden', 0, 15000),
   sortie(4, 'strike', 'storm', 4, 20000),

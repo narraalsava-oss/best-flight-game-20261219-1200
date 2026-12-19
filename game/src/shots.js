@@ -4,7 +4,7 @@
 // really renders and the same seed always gives the same frame.
 
 import { STEP } from './config.js';
-import { firePlayerGuns, firePlayerMissile, spawnExplosion, startSortie, stepWorld } from './world.js';
+import { firePlayerGuns, firePlayerMissile, startSortie, stepWorld } from './world.js';
 
 const DEG = Math.PI / 180;
 
@@ -37,7 +37,9 @@ function stageCover(state) {
     pitchDeg: 5, rollDeg: -34, throttle: 0.78,
   });
   const [lockedEnemy, wingmanEnemy, farEnemy] = state.enemies;
-  placeAtBearing(state, lockedEnemy, 16, 1500, 5300);
+  // Locked raider clear of the sun and clouds, carrier whole on the right-hand sea:
+  // neither label sits under the title prompt or behind the HDG panel.
+  placeAtBearing(state, lockedEnemy, 17, 1850, 5500);
   lockedEnemy.headingDeg = 250; lockedEnemy.rollDeg = 24;
   placeAtBearing(state, wingmanEnemy, -29, 2600, 6200);
   wingmanEnemy.headingDeg = 210; wingmanEnemy.rollDeg = -18;
@@ -45,8 +47,8 @@ function stageCover(state) {
     placeAtBearing(state, farEnemy, 72, 3000, 4700);
     farEnemy.headingDeg = 265;
   }
-  placeAtBearing(state, state.carrier, 20, 6800, 0);
-  state.carrier.headingDeg = 248;
+  placeAtBearing(state, state.carrier, 26, 10000, 0);
+  state.carrier.headingDeg = 180;
   state.rings = [{
     id: 9001, kind: 'ring', name: 'RING 1',
     x: state.pilot.x + Math.sin(92 * DEG) * 1700,
@@ -55,12 +57,13 @@ function stageCover(state) {
   }];
   state.lock = { targetId: lockedEnemy.id, progress: 1, locked: true };
   firePlayerMissile(state);
-  stepSeconds(state, 1.25, { ...NEUTRAL, rollInput: -0.55, pitchInput: 0.12 });
-  // A second raider just went down on the right: fireball and smoke from the real particles.
-  const boom = { x: 0, y: 0 };
-  placeAtBearing(state, boom, 22, 2600, 6000);
-  spawnExplosion(state, boom.x, boom.y, 5750, 40);
-  stepSeconds(state, 0.22, { ...NEUTRAL, rollInput: -0.55 });
+  stepSeconds(state, 0.85, NEUTRAL); // straight run: the bank is posed at the end, so the missile arc stays on the lock
+  // A second missile away on the same lock: twin smoke arcs stitching hero to lock box.
+  state.lock = { targetId: lockedEnemy.id, progress: 1, locked: true };
+  firePlayerMissile(state);
+  stepSeconds(state, 0.62, NEUTRAL);
+  // No stray raider missile streaking in from the frame edge in the composed cover.
+  state.enemyMissiles = [];
   posePilot(state, { headingDeg: 90, altitudeFt: 4850, speedKt: 342, pitchDeg: 5, rollDeg: -34, throttle: 0.78 });
   state.lock = { targetId: lockedEnemy.id, progress: 1, locked: true };
   state.score = 48250;
@@ -137,6 +140,7 @@ function stageCampaign(state) {
   };
   state.selectedSortie = 11;
   state.selectedAircraft = 0;
+  state.loadout = { weapon: 3, armor: 1, engine: 2 }; // same fit as the hangar frame
   return 'campaign';
 }
 

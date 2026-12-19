@@ -41,12 +41,13 @@ export function drawTitleOverlay(ctx, state) {
     chipX += w + 12;
   }
   const pulse = 0.78 + 0.22 * Math.sin(state.time * 3.2);
-  drawPanel(ctx, 370, 520, 540, 74);
+  // Compact prompt, kept clear of the carrier and its label on the right-hand sea.
+  drawPanel(ctx, 396, 524, 488, 66);
   ctx.globalAlpha = pulse;
-  drawLabel(ctx, 'PRESS ENTER OR CLICK TO FLY', 640, 546, 24, '#ffffff', 'center');
+  drawLabel(ctx, 'PRESS ENTER OR CLICK TO FLY', 640, 547, 23, '#ffffff', 'center');
   ctx.globalAlpha = 1;
   drawLabel(ctx, 'W/S THROTTLE · ARROWS FLY · CLICK GUNS · F MISSILE · H HELP',
-    640, 576, 15, 'rgba(244,247,250,0.92)', 'center');
+    640, 574, 14.5, 'rgba(244,247,250,0.92)', 'center');
   ctx.restore();
 }
 

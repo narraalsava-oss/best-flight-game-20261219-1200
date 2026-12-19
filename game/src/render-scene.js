@@ -383,7 +383,7 @@ function drawCarrierInWorld(ctx, state, weather) {
   const carrier = state.carrier;
   const point = projectWorldPoint(state, carrier.x, carrier.y, 0);
   if (!point) return;
-  const scale = clamp(300000 / point.dist, 30, 360);
+  const scale = clamp(380000 / point.dist, 30, 380);
   drawCarrier(ctx, point.x, point.y, scale, carrier.headingDeg - state.pilot.headingDeg, weather, state.time);
 }
 
@@ -643,10 +643,34 @@ function drawRingCourse(ctx, state) {
     ctx.stroke();
     ctx.setLineDash([]);
     if (radius > 34) {
-      ctx.fillStyle = '#fff3c4';
-      ctx.font = `700 ${Math.round(clamp(radius * 0.42, 15, 34))}px "Arial Narrow", Arial, sans-serif`;
+      // Chevrons on the rim point the way through; a pill names the ring above it.
+      ctx.fillStyle = isNext ? '#ffc95e' : 'rgba(255,201,94,0.6)';
+      for (const side of [-1, 1]) {
+        const cx = point.x + side * radius * 0.82;
+        ctx.beginPath();
+        ctx.moveTo(cx - side * 7, point.y - 11);
+        ctx.lineTo(cx + side * 9, point.y);
+        ctx.lineTo(cx - side * 7, point.y + 11);
+        ctx.lineTo(cx - side * 2, point.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+      const label = state.rings.length > 1
+        ? `RING ${state.rings.indexOf(ring) + 1}/${state.rings.length}`
+        : `RING ${state.rings.indexOf(ring) + 1}`;
+      ctx.font = '700 15px "Arial Narrow", Arial, sans-serif';
+      const w = ctx.measureText(label).width + 24;
+      const labelY = point.y - radius - 20;
+      ctx.fillStyle = 'rgba(8,14,24,0.78)';
+      roundedPanel(ctx, point.x - w / 2, labelY - 13, w, 26, 13);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,201,94,0.8)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#ffd98a';
       ctx.textAlign = 'center';
-      ctx.fillText(String(state.rings.indexOf(ring) + 1), point.x, point.y - radius - 8);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, point.x, labelY + 0.5);
     }
     ctx.restore();
   }
@@ -673,35 +697,76 @@ function drawAllyPlane(ctx, state) {
     { body: '#e8e2d4', accent: '#2e7d8c', trim: '#b3232e', silhouette: 1 }, state.time, false);
 }
 
+/**
+ * Project a missile from the chase camera sitting behind and above the pilot, not from
+ * the pilot's own seat: a missile 300 m away otherwise swings to the frame edge, while
+ * from the camera it arcs from the wing toward the lock box the way the pilot sees it.
+ */
+function projectMissilePoint(state, x, y, altitudeFt) {
+  const pilot = state.pilot;
+  const camX = pilot.x - Math.sin(pilot.headingDeg * DEG) * 850;
+  const camY = pilot.y + Math.cos(pilot.headingDeg * DEG) * 850;
+  const dist = Math.max(120, distanceM(camX, camY, x, y));
+  const offNoseDeg = wrapAngleDeg(bearingDeg(camX, camY, x, y) - pilot.headingDeg);
+  if (Math.abs(offNoseDeg) > 82) return null;
+  const heightGapM = (altitudeFt - (pilot.altitudeFt + 200)) * 0.3048;
+  return {
+    x: FIELD.width / 2 + Math.tan(offNoseDeg * DEG) * FOCAL_X,
+    y: horizonYFor(state) - (heightGapM / dist) * FOCAL_Y,
+    dist,
+  };
+}
+
 function drawMissileTrails(ctx, state) {
   const drawOne = (missile, hostile) => {
     const points = missile.trail
-      .map((p) => projectWorldPoint(state, p.x, p.y, p.altitudeFt))
+      .map((p) => projectMissilePoint(state, p.x, p.y, p.altitudeFt))
       .filter(Boolean);
-    const head = projectWorldPoint(state, missile.x, missile.y, missile.altitudeFt);
+    const head = projectMissilePoint(state, missile.x, missile.y, missile.altitudeFt);
     if (!head) return;
     ctx.save();
     ctx.lineCap = 'round';
+    // Smoke puffs along the arc, swelling and fading toward the tail, so the missile's
+    // curved path to the lock box reads even in a still frame.
+    for (let i = 0; i < points.length; i += 3) {
+      const t = i / Math.max(1, points.length - 1);
+      const puffR = 4.5 + (1 - t) * 8.5;
+      // Mauve-grey smoke first: white alone vanishes against the golden-hour sky.
+      ctx.fillStyle = hostile
+        ? `rgba(120,70,70,${0.08 + t * 0.2})`
+        : `rgba(96,74,92,${0.09 + t * 0.24})`;
+      ctx.beginPath();
+      ctx.arc(points[i].x, points[i].y, puffR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255,246,230,${0.14 + t * 0.38})`;
+      ctx.beginPath();
+      ctx.arc(points[i].x, points[i].y - puffR * 0.22, puffR * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+    }
     for (let i = 1; i < points.length; i++) {
       const t = i / points.length;
-      ctx.strokeStyle = hostile ? `rgba(255,150,120,${0.12 + t * 0.5})` : `rgba(255,240,220,${0.12 + t * 0.62})`;
-      ctx.lineWidth = 2 + t * 9;
+      ctx.strokeStyle = hostile ? `rgba(255,150,120,${0.2 + t * 0.62})` : `rgba(255,240,220,${0.22 + t * 0.72})`;
+      ctx.lineWidth = 2 + t * 5;
       ctx.beginPath();
       ctx.moveTo(points[i - 1].x, points[i - 1].y);
       ctx.lineTo(points[i].x, points[i].y);
       ctx.stroke();
     }
-    const flame = ctx.createRadialGradient(head.x, head.y, 1, head.x, head.y, 17);
+    const flame = ctx.createRadialGradient(head.x, head.y, 1, head.x, head.y, 22);
     flame.addColorStop(0, '#fff3c4');
     flame.addColorStop(0.45, '#ff9a3c');
     flame.addColorStop(1, 'rgba(255,90,40,0)');
     ctx.fillStyle = flame;
     ctx.beginPath();
-    ctx.arc(head.x, head.y, 17, 0, Math.PI * 2);
+    ctx.arc(head.x, head.y, 22, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#f4f7fa';
     ctx.beginPath();
-    ctx.ellipse(head.x, head.y, 9, 3.4, -0.5, 0, Math.PI * 2);
+    ctx.ellipse(head.x, head.y, 11, 4, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#b3232e';
+    ctx.beginPath();
+    ctx.ellipse(head.x + 7, head.y - 3.4, 3.6, 2.2, -0.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   };
