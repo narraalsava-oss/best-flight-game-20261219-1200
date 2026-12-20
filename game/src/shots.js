@@ -41,13 +41,13 @@ function stageCover(state) {
   // neither label sits under the title prompt or behind the HDG panel.
   placeAtBearing(state, lockedEnemy, 17, 1850, 5500);
   lockedEnemy.headingDeg = 250; lockedEnemy.rollDeg = 24;
-  placeAtBearing(state, wingmanEnemy, -29, 2600, 6200);
+  placeAtBearing(state, wingmanEnemy, -24, 2400, 5600); // below the title chips, clear of the hero
   wingmanEnemy.headingDeg = 210; wingmanEnemy.rollDeg = -18;
   if (farEnemy) {
     placeAtBearing(state, farEnemy, 72, 3000, 4700);
     farEnemy.headingDeg = 265;
   }
-  placeAtBearing(state, state.carrier, 26, 10000, 0);
+  placeAtBearing(state, state.carrier, 30, 8400, 0); // whole side profile on open sea, clear of island and strip
   state.carrier.headingDeg = 180;
   state.rings = [{
     id: 9001, kind: 'ring', name: 'RING 1',
@@ -61,7 +61,7 @@ function stageCover(state) {
   // A second missile away on the same lock: twin smoke arcs stitching hero to lock box.
   state.lock = { targetId: lockedEnemy.id, progress: 1, locked: true };
   firePlayerMissile(state);
-  stepSeconds(state, 0.62, NEUTRAL);
+  stepSeconds(state, 1.15, NEUTRAL);
   // No stray raider missile streaking in from the frame edge in the composed cover.
   state.enemyMissiles = [];
   posePilot(state, { headingDeg: 90, altitudeFt: 4850, speedKt: 342, pitchDeg: 5, rollDeg: -34, throttle: 0.78 });
@@ -96,7 +96,7 @@ function stageHud(state) {
     { id: 9101, kind: 'ground', name: 'AA GUN', hp: 60, maxHp: 60, alive: true, scoreValue: 1000, headingDeg: 0, speedKt: 0, rollDeg: 0, fireCooldown: 9, orbitPhase: 0, smokeTimer: 0 },
     { id: 9102, kind: 'ground', name: 'FUEL DEPOT', hp: 95, maxHp: 95, alive: true, scoreValue: 1000, headingDeg: 0, speedKt: 0, rollDeg: 0, fireCooldown: 9, orbitPhase: 0, smokeTimer: 0 },
   ];
-  placeAtBearing(state, state.groundTargets[0], -18, 4200, 0);
+  placeAtBearing(state, state.groundTargets[0], -24, 4200, 0); // clear of the strip name pill
   placeAtBearing(state, state.groundTargets[1], 9, 5600, 0);
   state.lock = { targetId: state.enemies[0].id, progress: 1, locked: true };
   state.enemies[0].hp = 38;

@@ -68,7 +68,7 @@ function saveProfile() {
 
 function drawScreen(screen, mouse, helpOpen) {
   if (screen === 'title') {
-    drawFlightScene(ctx, state, { heroX: 352, heroY: 378, heroScale: 208 });
+    drawFlightScene(ctx, state, { heroX: 370, heroY: 472, heroScale: 215 });
     drawCompactHud(ctx, state);
     drawTitleOverlay(ctx, state);
   } else if (screen === 'hangar') {
@@ -76,7 +76,7 @@ function drawScreen(screen, mouse, helpOpen) {
   } else if (screen === 'campaign') {
     drawCampaignScreen(ctx, state);
   } else {
-    drawFlightScene(ctx, state, { heroX: 640, heroY: 522, heroScale: 168 });
+    drawFlightScene(ctx, state, { heroX: 640, heroY: 518, heroScale: 172 });
     drawFlightHud(ctx, state, mouse);
     if (screen === 'paused') drawPauseOverlay(ctx, state);
     if (screen === 'debrief') drawDebriefOverlay(ctx, state);

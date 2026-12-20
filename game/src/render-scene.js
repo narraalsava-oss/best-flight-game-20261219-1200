@@ -1,8 +1,10 @@
-// The illustrated archipelago: layered sky, sun, cloud banks, glittering sea, six islands
-// with harbors and runways, the raider carrier and airship, enemy fighters, missile trails
-// and the crimson hero aircraft, all drawn as rich flat illustration on canvas 2D. The world
-// is projected from the pilot's heading, pitch and roll, so the chase view banks and climbs
-// like a real flight while every frame stays composed.
+// The archipelago in pseudo-3D chase view: a golden-hour sky over a perspective sea,
+// six islands projected as ground polygons with fields, roads, harbors and landing
+// strips that converge to the horizon, layered cloud banks with sea shadows, the raider
+// carrier and airship, enemy fighters and the crimson hero seen from behind and above
+// with dihedral wings, a lit canopy and a blurred prop disc. Everything is projected
+// from the pilot's real heading, pitch, roll and altitude, so banking, climbing and
+// turning move the horizon, the terrain and the runway the way the pilot flies them.
 
 import { FIELD, WEATHERS } from './config.js';
 import { ISLANDS } from './missions.js';
@@ -11,16 +13,17 @@ import { bearingDeg, clamp, distanceM, wrapAngleDeg } from './flight-model.js';
 
 const DEG = Math.PI / 180;
 const FOCAL_X = 820;
-const FOCAL_Y = 540;
+const FOCAL_Y = 460;
 
 /** Where the horizon sits this frame: pitch the nose up and the horizon drops. */
 export function horizonYFor(state) {
-  return 452 - state.pilot.pitchDeg * 3.1;
+  return 368 - state.pilot.pitchDeg * 4.2;
 }
 
 /**
  * Project a world point (map metres, altitude feet) into screen space from the pilot's
- * chase camera. Returns null when the point is behind the wing.
+ * chase camera, dividing by the forward distance so ground polygons foreshorten toward
+ * the vanishing point. Returns null when the point is behind the wing.
  */
 export function projectWorldPoint(state, x, y, altitudeFt) {
   const pilot = state.pilot;
@@ -28,10 +31,36 @@ export function projectWorldPoint(state, x, y, altitudeFt) {
   const bearing = bearingDeg(pilot.x, pilot.y, x, y);
   const offNoseDeg = wrapAngleDeg(bearing - pilot.headingDeg);
   if (Math.abs(offNoseDeg) > 82) return null;
+  const forward = Math.max(80, dist * Math.cos(offNoseDeg * DEG));
   const screenX = FIELD.width / 2 + Math.tan(offNoseDeg * DEG) * FOCAL_X;
   const heightGapM = (altitudeFt - pilot.altitudeFt) * 0.3048;
-  const screenY = horizonYFor(state) - (heightGapM / dist) * FOCAL_Y;
+  const screenY = horizonYFor(state) - (heightGapM / forward) * FOCAL_Y;
   return { x: screenX, y: screenY, dist, offNoseDeg, scale: FOCAL_X / dist };
+}
+
+/**
+ * Like projectWorldPoint but clamped into a wide offscreen box, so a ground polygon
+ * that runs under the aircraft still closes instead of tearing at the frame edge.
+ */
+function projectGroundPoint(state, x, y, altitudeFt = 0) {
+  const pilot = state.pilot;
+  const dist = Math.max(30, distanceM(pilot.x, pilot.y, x, y));
+  const bearing = bearingDeg(pilot.x, pilot.y, x, y);
+  const offNoseDeg = clamp(wrapAngleDeg(bearing - pilot.headingDeg), -84, 84);
+  const forward = Math.max(120, dist * Math.cos(offNoseDeg * DEG));
+  const heightGapM = (altitudeFt - pilot.altitudeFt) * 0.3048;
+  return {
+    x: clamp(FIELD.width / 2 + Math.tan(offNoseDeg * DEG) * FOCAL_X, -1700, FIELD.width + 1700),
+    y: clamp(horizonYFor(state) - (heightGapM / forward) * FOCAL_Y, -500, 1550),
+    dist,
+    offNoseDeg,
+  };
+}
+
+/** Deterministic 0..1 hash, so terrain detail is seeded and never shimmers. */
+function seeded01(seed) {
+  const value = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+  return value - Math.floor(value);
 }
 
 function roundedPanel(ctx, x, y, w, h, r) {
@@ -86,9 +115,11 @@ export function drawFlightScene(ctx, state, opts = {}) {
   ctx.translate(-FIELD.width / 2, -400);
 
   drawSkyAndSun(ctx, state, weather, horizonY);
+  drawDistantMountainRidges(ctx, state, weather, horizonY);
   drawDistantCloudBand(ctx, state, weather, horizonY);
-  drawSea(ctx, state, weather, horizonY);
+  drawPerspectiveSea(ctx, state, weather, horizonY);
   drawIslandsFarToNear(ctx, state, weather);
+  drawCloudShadowsOnSea(ctx, state);
   drawWorldClouds(ctx, state, weather);
   if (state.carrier && state.carrier.alive) drawCarrierInWorld(ctx, state, weather);
   drawGroundTargets(ctx, state, weather);
@@ -105,8 +136,9 @@ export function drawFlightScene(ctx, state, opts = {}) {
   if (opts.showHero !== false) {
     const heroX = opts.heroX ?? 640;
     const heroY = opts.heroY ?? 512;
-    const heroScale = opts.heroScale ?? 215;
-    drawContrails(ctx, state, heroX, heroY, heroScale, pilot.rollDeg);
+    const heroScale = opts.heroScale ?? 205;
+    drawHeroGroundShadow(ctx, state, heroX, heroY, heroScale);
+    drawWingtipContrails(ctx, state, heroX, heroY, heroScale, pilot.rollDeg);
     drawHeroAircraft(ctx, heroX, heroY, heroScale, pilot.rollDeg, AIRCRAFT[state.selectedAircraft], state.time);
   }
   if (weather.rain) drawRainStreaks(ctx, state);
@@ -114,13 +146,13 @@ export function drawFlightScene(ctx, state, opts = {}) {
 }
 
 function drawSkyAndSun(ctx, state, weather, horizonY) {
-  const gradient = ctx.createLinearGradient(0, -260, 0, horizonY + 40);
+  const gradient = ctx.createLinearGradient(0, -260, 0, horizonY + 30);
   gradient.addColorStop(0, weather.skyTop);
-  gradient.addColorStop(0.45, weather.skyMid);
-  gradient.addColorStop(0.78, weather.skyLow);
+  gradient.addColorStop(0.42, weather.skyMid);
+  gradient.addColorStop(0.76, weather.skyLow);
   gradient.addColorStop(1, weather.horizonGlow);
   ctx.fillStyle = gradient;
-  ctx.fillRect(-420, -300, FIELD.width + 840, horizonY + 340);
+  ctx.fillRect(-520, -320, FIELD.width + 1040, horizonY + 350);
 
   if (weather.stars) {
     for (const star of state.decor.stars) {
@@ -140,11 +172,11 @@ function drawSkyAndSun(ctx, state, weather, horizonY) {
   if (Math.abs(offNose) < 78) {
     const sunX = FIELD.width / 2 + Math.tan(offNose * DEG) * 620;
     const sunY = horizonY - (1 - weather.sunHeight) * 330 - 26;
-    const halo = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 210);
+    const halo = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 220);
     halo.addColorStop(0, weather.sunHalo);
     halo.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = halo;
-    ctx.fillRect(sunX - 220, sunY - 220, 440, 440);
+    ctx.fillRect(sunX - 230, sunY - 230, 460, 460);
     ctx.save();
     if (state.weather === 'storm') ctx.globalAlpha = 0.5;
     ctx.fillStyle = weather.sun;
@@ -164,37 +196,92 @@ function drawSkyAndSun(ctx, state, weather, horizonY) {
   }
 }
 
+/** Layered ridge silhouettes on the horizon, parallaxing against the heading. */
+function drawDistantMountainRidges(ctx, state, weather, horizonY) {
+  const layers = [
+    { height: 46, alpha: 0.26, color: weather.cloudShade, parallax: 2.2, seed: 7 },
+    { height: 30, alpha: 0.4, color: weather.islandFar, parallax: 3.6, seed: 23 },
+  ];
+  for (const layer of layers) {
+    const drift = ((state.pilot.headingDeg * layer.parallax) % 320 + 320) % 320;
+    ctx.save();
+    ctx.globalAlpha = layer.alpha;
+    ctx.fillStyle = layer.color;
+    ctx.beginPath();
+    ctx.moveTo(-560, horizonY + 4);
+    for (let i = 0; i <= 14; i++) {
+      const peakX = -560 + i * 160 - drift;
+      const peakH = layer.height * (0.45 + seeded01(layer.seed + i * 3.7) * 0.85);
+      ctx.lineTo(peakX + 80, horizonY - peakH);
+      ctx.lineTo(peakX + 160, horizonY + 4);
+    }
+    ctx.lineTo(FIELD.width + 560, horizonY + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 /** A permanent cumulus band on the horizon so no quadrant of sky is ever empty. */
 function drawDistantCloudBand(ctx, state, weather, horizonY) {
   const drift = (state.pilot.headingDeg * 4.2) % 360;
   for (let i = -1; i < 6; i++) {
-    const x = i * 300 - drift + 90;
-    const y = horizonY - 86 - ((i * 37 + 20) % 40);
-    drawCloudCluster(ctx, x, y, 62 + ((i * 53) % 30), weather, 0.9);
+    const x = i * 320 - drift + 90;
+    const y = horizonY - 74 - ((i * 37 + 20) % 36);
+    drawCloudCluster(ctx, x, y, 52 + ((i * 53) % 26), weather, 0.88);
   }
   for (let i = -1; i < 5; i++) {
-    const x = i * 360 - (drift * 1.6 % 360) + 200;
-    drawCloudCluster(ctx, x, horizonY - 196 - ((i * 29) % 46), 42 + ((i * 41) % 22), weather, 0.62);
+    const x = i * 380 - (drift * 1.6 % 380) + 200;
+    drawCloudCluster(ctx, x, horizonY - 178 - ((i * 29) % 44), 36 + ((i * 41) % 20), weather, 0.55);
   }
 }
 
-function drawSea(ctx, state, weather, horizonY) {
+/**
+ * The sea as a perspective plane: depth bands and wave dashes projected from world
+ * distances, crowding toward the horizon and spreading under the wing, with the sun's
+ * glitter path laid over them.
+ */
+function drawPerspectiveSea(ctx, state, weather, horizonY) {
   const gradient = ctx.createLinearGradient(0, horizonY, 0, FIELD.height + 260);
   gradient.addColorStop(0, weather.seaFar);
-  gradient.addColorStop(0.35, weather.seaNear);
-  gradient.addColorStop(1, shadeColor(weather.seaNear, -26));
+  gradient.addColorStop(0.3, weather.seaNear);
+  gradient.addColorStop(1, shadeColor(weather.seaNear, -30));
   ctx.fillStyle = gradient;
-  ctx.fillRect(-420, horizonY, FIELD.width + 840, FIELD.height - horizonY + 300);
+  ctx.fillRect(-520, horizonY, FIELD.width + 1040, FIELD.height - horizonY + 320);
+
+  // Wave dashes on projected distance rings: the ground plane's perspective cue.
+  const pilot = state.pilot;
+  const ringDistances = [520, 780, 1150, 1700, 2500, 3700, 5500, 8200, 12200];
+  ctx.lineCap = 'round';
+  for (const dist of ringDistances) {
+    for (let step = -8; step <= 8; step++) {
+      const jitter = seeded01(dist * 0.01 + step * 17.3) - 0.5;
+      const bearing = (pilot.headingDeg + step * 7.5 + jitter * 5) * DEG;
+      const point = projectGroundPoint(state,
+        pilot.x + Math.sin(bearing) * dist, pilot.y - Math.cos(bearing) * dist, 0);
+      if (point.y < horizonY + 3 || point.y > FIELD.height + 90) continue;
+      if (point.x < -160 || point.x > FIELD.width + 160) continue;
+      const w = clamp(15000 / dist, 5, 46);
+      ctx.strokeStyle = weather.glitter;
+      ctx.globalAlpha = clamp(0.3 - dist / 42000, 0.06, 0.26);
+      ctx.lineWidth = clamp(2600 / dist, 1.2, 4.2);
+      ctx.beginPath();
+      ctx.moveTo(point.x - w / 2, point.y);
+      ctx.lineTo(point.x + w / 2, point.y);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
 
   // Sun glitter path under the sun, plus seeded sparkles across the water.
   if (state.sunScreenX !== null && state.sunScreenX !== undefined) {
     ctx.fillStyle = weather.glitter;
     for (let i = 0; i < 46; i++) {
       const t = i / 46;
-      const y = horizonY + 12 + t * t * 300;
-      const w = 26 + t * 190;
-      const wobble = Math.sin(state.time * 1.7 + i * 2.39) * (8 + t * 34);
-      ctx.globalAlpha = 0.16 + 0.5 * (1 - t) * (0.6 + 0.4 * Math.sin(state.time * 3 + i));
+      const y = horizonY + 10 + t * t * 330;
+      const w = 26 + t * 210;
+      const wobble = Math.sin(state.time * 1.7 + i * 2.39) * (8 + t * 36);
+      ctx.globalAlpha = 0.15 + 0.5 * (1 - t) * (0.6 + 0.4 * Math.sin(state.time * 3 + i));
       ctx.fillRect(state.sunScreenX + wobble - w / 2, y, w, 2.6 + t * 2.4);
     }
     ctx.globalAlpha = 1;
@@ -210,68 +297,210 @@ function drawSea(ctx, state, weather, horizonY) {
   ctx.globalAlpha = 1;
 }
 
+
 function drawIslandsFarToNear(ctx, state, weather) {
   const pilot = state.pilot;
   const sorted = ISLANDS.map((island, index) => ({
     island, index, dist: distanceM(pilot.x, pilot.y, island.x, island.y),
   })).sort((a, b) => b.dist - a.dist);
   for (const { island, index, dist } of sorted) {
-    const point = projectWorldPoint(state, island.x, island.y, 0);
-    if (!point || dist > 15000) continue;
-    drawIsland(ctx, state, weather, island, index, point, dist);
+    if (dist > 15500) continue;
+    const centre = projectGroundPoint(state, island.x, island.y, 0);
+    if (Math.abs(centre.offNoseDeg) > 84 && dist > island.radius * 1.4) continue;
+    drawPerspectiveIsland(ctx, state, weather, island, index, dist);
   }
 }
 
-/** One island: beach ring, layered green slopes, a peak, harbor houses, lighthouse, strip. */
-function drawIsland(ctx, state, weather, island, index, point, dist) {
-  const radiusPx = clamp(island.radius / dist * FOCAL_X, 14, 780);
-  const peakPx = radiusPx * 0.42 * island.peak + 8;
-  const baseY = point.y + radiusPx * 0.1;
+/** Projected disc polygon for an island: near shore wide, far shore compressed. */
+function islandDiscPolygon(state, island, radiusScale) {
+  const points = [];
+  const samples = 30;
+  for (let i = 0; i < samples; i++) {
+    const angle = (i / samples) * Math.PI * 2;
+    points.push(projectGroundPoint(state,
+      island.x + Math.cos(angle) * island.radius * radiusScale,
+      island.y + Math.sin(angle) * island.radius * radiusScale * 0.86, 0));
+  }
+  return points;
+}
+
+function fillPolygon(ctx, points) {
+  ctx.beginPath();
+  points.forEach((point, i) => {
+    if (i === 0) ctx.moveTo(point.x, point.y);
+    else ctx.lineTo(point.x, point.y);
+  });
+  ctx.closePath();
+  ctx.fill();
+}
+
+/**
+ * One island as recognisable terrain: surf and beach ring, green ground plane with
+ * field patches and a coast road, hill contours or a far peak, tree speckle, harbor
+ * houses, a lighthouse and its landing strip converging ahead of the pilot.
+ */
+function drawPerspectiveIsland(ctx, state, weather, island, index, dist) {
   const far = dist > 6500;
   ctx.save();
-  // Surf ring and beach.
-  ctx.fillStyle = 'rgba(240,250,248,0.5)';
-  ctx.beginPath();
-  ctx.ellipse(point.x, baseY, radiusPx * 1.06, radiusPx * 0.3, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Surf ring, then beach, then the green ground plane itself.
+  ctx.fillStyle = 'rgba(240,250,248,0.45)';
+  fillPolygon(ctx, islandDiscPolygon(state, island, 1.07));
   ctx.fillStyle = weather.beach;
-  ctx.beginPath();
-  ctx.ellipse(point.x, baseY - 2, radiusPx, radiusPx * 0.27, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // Layered slopes: far islands pale, near islands deep green with a lit ridge.
-  const slope = (widthScale, heightScale, color, offsetX) => {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(point.x - radiusPx * widthScale + offsetX, baseY);
-    ctx.quadraticCurveTo(point.x - radiusPx * widthScale * 0.42 + offsetX, baseY - peakPx * heightScale, point.x + offsetX, baseY - peakPx * heightScale * 1.12);
-    ctx.quadraticCurveTo(point.x + radiusPx * widthScale * 0.5 + offsetX, baseY - peakPx * heightScale * 0.92, point.x + radiusPx * widthScale + offsetX, baseY);
-    ctx.closePath();
-    ctx.fill();
-  };
-  slope(0.96, 0.72, far ? weather.islandFar : weather.islandDark, 0);
-  slope(0.8, 0.92, far ? weather.islandFar : weather.islandNear, -radiusPx * 0.06);
-  slope(0.52, 1.08, far ? weather.islandFar : shadeColor(weather.islandNear, 22), radiusPx * 0.1);
-  if (!far && radiusPx > 90) {
-    // Tree speckle on the slopes, seeded by island so it never shimmers.
-    ctx.fillStyle = shadeColor(weather.islandDark, -8);
-    for (let i = 0; i < 42; i++) {
-      const a = ((i * 137 + index * 61) % 100) / 100;
-      const b = ((i * 89 + index * 37) % 100) / 100;
-      const tx = point.x + (a - 0.5) * radiusPx * 1.35;
-      const ty = baseY - b * peakPx * 0.72 - 4;
-      const size = clamp(radiusPx * 0.028, 2.4, 9);
-      ctx.beginPath();
-      ctx.moveTo(tx, ty - size * 1.7);
-      ctx.lineTo(tx - size, ty);
-      ctx.lineTo(tx + size, ty);
-      ctx.closePath();
-      ctx.fill();
-    }
+  fillPolygon(ctx, islandDiscPolygon(state, island, 1.0));
+  const ground = ctx.createLinearGradient(0, horizonYFor(state), 0, FIELD.height);
+  ground.addColorStop(0, far ? weather.islandFar : shadeColor(weather.islandNear, 16));
+  ground.addColorStop(1, far ? weather.islandNear : weather.islandDark);
+  ctx.fillStyle = ground;
+  fillPolygon(ctx, islandDiscPolygon(state, island, 0.9));
+
+  if (dist < 9500) drawIslandFieldPatches(ctx, state, weather, island, index);
+  if (dist < 9000) drawIslandCoastRoad(ctx, state, island, index, dist);
+  if (dist > 3800) drawIslandPeak(ctx, state, weather, island, index, dist);
+  else drawIslandHillContours(ctx, state, weather, island);
+  if (dist < 7800) drawIslandTreeSpeckle(ctx, state, weather, island, index);
+  if (!far) {
     drawHarborHouses(ctx, state, index, dist);
-    drawLighthouse(ctx, state, island, point, radiusPx, baseY);
-    if (index === 0) drawRunwayStrip(ctx, state);
+    drawIslandLighthouse(ctx, state, island, index, dist);
+  }
+  drawIslandRunway(ctx, state, weather, island, dist);
+
+  // Distance haze so far islands sit back in the golden air.
+  if (dist > 4200) {
+    ctx.globalAlpha = clamp((dist - 4200) / 26000, 0, 0.34);
+    ctx.fillStyle = weather.horizonGlow;
+    fillPolygon(ctx, islandDiscPolygon(state, island, 1.0));
+    ctx.globalAlpha = 1;
   }
   ctx.restore();
+}
+
+/** Field patches: rotated world rectangles projected onto the ground plane. */
+function drawIslandFieldPatches(ctx, state, weather, island, index) {
+  const palette = [
+    shadeColor(weather.islandNear, 30), shadeColor(weather.islandNear, 8),
+    shadeColor(weather.beach, -26), shadeColor(weather.islandDark, 26),
+    shadeColor(weather.islandNear, 48),
+  ];
+  for (let i = 0; i < 16; i++) {
+    const seed = index * 101 + i * 13.7;
+    const angle = seeded01(seed) * Math.PI * 2;
+    const offset = island.radius * (0.14 + seeded01(seed + 1) * 0.58);
+    const cx = island.x + Math.cos(angle) * offset;
+    const cy = island.y + Math.sin(angle) * offset * 0.86;
+    const halfW = 170 + seeded01(seed + 2) * 300;
+    const halfH = 120 + seeded01(seed + 3) * 220;
+    const rot = seeded01(seed + 4) * Math.PI;
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => {
+      const lx = sx * halfW;
+      const ly = sy * halfH;
+      return projectGroundPoint(state,
+        cx + lx * Math.cos(rot) - ly * Math.sin(rot),
+        cy + lx * Math.sin(rot) + ly * Math.cos(rot), 0);
+    });
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = palette[i % palette.length];
+    fillPolygon(ctx, corners);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** A pale coast road from the harbor, past the strip, toward the hills. */
+function drawIslandCoastRoad(ctx, state, island, index, dist) {
+  const harborAngle = seeded01(index * 31 + 5) * Math.PI * 2;
+  const runway = islandRunwayGeometry(island);
+  const waypoints = [
+    [island.x + Math.cos(harborAngle) * island.radius * 0.72,
+      island.y + Math.sin(harborAngle) * island.radius * 0.62],
+    [runway.x - runway.dirX * runway.lengthM * 0.62, runway.y - runway.dirY * runway.lengthM * 0.62],
+    [runway.x + runway.sideX * 190, runway.y + runway.sideY * 190],
+    [island.x - Math.cos(harborAngle) * island.radius * 0.4,
+      island.y - Math.sin(harborAngle) * island.radius * 0.34],
+  ].map(([x, y]) => projectGroundPoint(state, x, y, 0));
+  ctx.strokeStyle = 'rgba(238,220,180,0.75)';
+  ctx.lineWidth = clamp(10000 / dist, 1.6, 7);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  waypoints.forEach((point, i) => {
+    if (i === 0) ctx.moveTo(point.x, point.y);
+    else ctx.lineTo(point.x, point.y);
+  });
+  ctx.stroke();
+}
+
+/** Hill contour rings on a near island, where a full peak would swallow the strip. */
+function drawIslandHillContours(ctx, state, weather, island) {
+  ctx.strokeStyle = shadeColor(weather.islandDark, -6);
+  ctx.globalAlpha = 0.4;
+  for (const scale of [0.62, 0.46, 0.3]) {
+    const points = islandDiscPolygon(state, island, scale);
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    points.forEach((point, i) => {
+      if (i === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.closePath();
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** A far island's peak: shaded faces, a lit ridge and a pale cap on the tallest. */
+function drawIslandPeak(ctx, state, weather, island, index, dist) {
+  const pilot = state.pilot;
+  const viewBearing = bearingDeg(pilot.x, pilot.y, island.x, island.y) * DEG;
+  const perpX = Math.cos(viewBearing);
+  const perpY = Math.sin(viewBearing);
+  const summitAltFt = 500 + island.peak * 1650;
+  const summit = projectGroundPoint(state,
+    island.x + perpX * island.radius * (seeded01(index * 7 + 2) - 0.5) * 0.3,
+    island.y + perpY * island.radius * (seeded01(index * 7 + 2) - 0.5) * 0.26, summitAltFt);
+  const baseHalf = island.radius * 0.36;
+  const baseLeft = projectGroundPoint(state, island.x - perpX * baseHalf, island.y - perpY * baseHalf, 0);
+  const baseRight = projectGroundPoint(state, island.x + perpX * baseHalf, island.y + perpY * baseHalf, 0);
+  const baseCentre = projectGroundPoint(state, island.x, island.y, 0);
+  ctx.fillStyle = shadeColor(weather.islandDark, 4);
+  fillPolygon(ctx, [baseLeft, summit, baseCentre]);
+  ctx.fillStyle = shadeColor(weather.islandNear, 30);
+  fillPolygon(ctx, [baseCentre, summit, baseRight]);
+  ctx.strokeStyle = 'rgba(255,240,210,0.5)';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(summit.x, summit.y);
+  ctx.lineTo(baseCentre.x, baseCentre.y);
+  ctx.stroke();
+  if (island.peak >= 0.85) {
+    const capY = summit.y + (baseCentre.y - summit.y) * 0.3;
+    const capHalf = Math.abs(baseRight.x - baseLeft.x) * 0.09;
+    ctx.fillStyle = 'rgba(244,247,250,0.92)';
+    fillPolygon(ctx, [
+      { x: summit.x - capHalf, y: capY }, summit, { x: summit.x + capHalf, y: capY },
+      { x: summit.x, y: capY - (baseCentre.y - summit.y) * 0.08 },
+    ]);
+  }
+  void dist;
+}
+
+/** Tree speckle projected on the ground plane, seeded so it never shimmers. */
+function drawIslandTreeSpeckle(ctx, state, weather, island, index) {
+  ctx.fillStyle = shadeColor(weather.islandDark, -10);
+  for (let i = 0; i < 64; i++) {
+    const seed = index * 211 + i * 7.9;
+    const angle = seeded01(seed) * Math.PI * 2;
+    const offset = island.radius * Math.sqrt(seeded01(seed + 1)) * 0.8;
+    const point = projectWorldPoint(state,
+      island.x + Math.cos(angle) * offset, island.y + Math.sin(angle) * offset * 0.86, 0);
+    if (!point || point.y > FIELD.height + 30) continue;
+    const size = clamp(5600 / point.dist, 1.8, 8.5);
+    ctx.globalAlpha = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(point.x, point.y - size * 1.8);
+    ctx.lineTo(point.x - size, point.y);
+    ctx.lineTo(point.x + size, point.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 }
 
 function drawHarborHouses(ctx, state, islandIndex, islandDist) {
@@ -299,9 +528,16 @@ function drawHarborHouses(ctx, state, islandIndex, islandDist) {
   void islandDist;
 }
 
-function drawLighthouse(ctx, state, island, point, radiusPx, baseY) {
-  const x = point.x + radiusPx * 0.78;
-  const h = clamp(radiusPx * 0.3, 14, 92);
+/** The harbor lighthouse, standing on the shore point it really occupies. */
+function drawIslandLighthouse(ctx, state, island, index, dist) {
+  const angle = seeded01(index * 41 + 9) * Math.PI * 2;
+  const point = projectWorldPoint(state,
+    island.x + Math.cos(angle) * island.radius * 0.88,
+    island.y + Math.sin(angle) * island.radius * 0.76, 0);
+  if (!point) return;
+  const h = clamp(150000 / dist, 16, 86);
+  const x = point.x;
+  const baseY = point.y;
   ctx.fillStyle = '#f0e8d8';
   ctx.beginPath();
   ctx.moveTo(x - h * 0.13, baseY);
@@ -329,52 +565,146 @@ function drawLighthouse(ctx, state, island, point, radiusPx, baseY) {
   }
 }
 
-/** The home runway as a perspective strip with threshold stripes and edge lights. */
-function drawRunwayStrip(ctx, state) {
-  const runway = state.runway;
+/** Strip geometry for an island: centre, heading vectors and painted size. */
+function islandRunwayGeometry(island) {
+  const heading = island.runwayHeading * DEG;
+  return {
+    x: island.x,
+    y: island.y + island.radius * 0.18,
+    headingDeg: island.runwayHeading,
+    dirX: Math.sin(heading),
+    dirY: -Math.cos(heading),
+    sideX: Math.cos(heading),
+    sideY: Math.sin(heading),
+    lengthM: 1150,
+    widthM: 170,
+  };
+}
+
+/**
+ * The landing strip as a perspective trapezoid on the ground plane: threshold
+ * stripes, centreline dashes, edge lights, a runway number and, when the strip is
+ * the one ahead, a name pill — the landing half of the flight, readable in frame.
+ */
+function drawIslandRunway(ctx, state, weather, island, dist) {
+  const runway = islandRunwayGeometry(island);
   const half = runway.lengthM / 2;
-  const dirX = Math.sin(runway.headingDeg * DEG);
-  const dirY = -Math.cos(runway.headingDeg * DEG);
-  const sideX = Math.cos(runway.headingDeg * DEG);
-  const sideY = Math.sin(runway.headingDeg * DEG);
-  const corner = (along, side) => projectWorldPoint(state,
-    runway.x + dirX * along + sideX * side, runway.y + dirY * along + sideY * side, 0);
-  const a = corner(-half, -42); const b = corner(-half, 42);
-  const c = corner(half, 42); const d = corner(half, -42);
-  if (!a || !b || !c || !d) return;
-  ctx.fillStyle = '#3c4149';
+  const halfW = runway.widthM / 2;
+  const corner = (along, side) => projectGroundPoint(state,
+    runway.x + runway.dirX * along + runway.sideX * side,
+    runway.y + runway.dirY * along + runway.sideY * side, 0);
+  const nearLeft = corner(-half, -halfW);
+  const nearRight = corner(-half, halfW);
+  const farRight = corner(half, halfW);
+  const farLeft = corner(half, -halfW);
+  if (Math.abs(nearLeft.offNoseDeg) > 84 && Math.abs(farLeft.offNoseDeg) > 84) return;
+
+  // Apron shoulder, then the asphalt trapezoid itself.
+  ctx.fillStyle = 'rgba(232,207,158,0.55)';
+  fillPolygon(ctx, [corner(-half - 60, -halfW - 46), corner(-half - 60, halfW + 46),
+    corner(half + 60, halfW + 46), corner(half + 60, -halfW - 46)]);
+  const asphalt = ctx.createLinearGradient(0, farLeft.y, 0, nearLeft.y);
+  asphalt.addColorStop(0, '#565d68');
+  asphalt.addColorStop(1, '#333943');
+  ctx.fillStyle = asphalt;
+  fillPolygon(ctx, [nearLeft, nearRight, farRight, farLeft]);
+  ctx.strokeStyle = 'rgba(244,247,250,0.8)';
+  ctx.lineWidth = clamp(5200 / dist, 1.2, 3);
   ctx.beginPath();
-  ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(244,247,250,0.85)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([10, 8]);
-  ctx.beginPath();
-  const midA = corner(-half, 0); const midB = corner(half, 0);
-  if (midA && midB) { ctx.moveTo(midA.x, midA.y); ctx.lineTo(midB.x, midB.y); ctx.stroke(); }
-  ctx.setLineDash([]);
+  ctx.moveTo(nearLeft.x, nearLeft.y);
+  ctx.lineTo(farLeft.x, farLeft.y);
+  ctx.moveTo(nearRight.x, nearRight.y);
+  ctx.lineTo(farRight.x, farRight.y);
+  ctx.stroke();
+
+  // Threshold stripes at both ends, painted as ground quads so they foreshorten.
+  ctx.fillStyle = 'rgba(244,247,250,0.92)';
+  for (const endSign of [-1, 1]) {
+    for (let stripe = -2; stripe <= 2; stripe++) {
+      const along0 = endSign * (half - 96);
+      const along1 = endSign * (half - 26);
+      const side0 = stripe * 27 - 8;
+      const side1 = stripe * 27 + 8;
+      fillPolygon(ctx, [corner(along0, side0), corner(along0, side1),
+        corner(along1, side1), corner(along1, side0)]);
+    }
+  }
+  // Centreline dashes converging with the strip.
+  for (let i = 0; i < 7; i++) {
+    const along0 = -half + 150 + i * 128;
+    fillPolygon(ctx, [corner(along0, -6), corner(along0, 6),
+      corner(along0 + 64, 6), corner(along0 + 64, -6)]);
+  }
+  // Edge lights down both sides.
   ctx.fillStyle = '#ffd98a';
   for (let i = 0; i <= 8; i++) {
     const along = -half + (i / 8) * runway.lengthM;
-    for (const side of [-46, 46]) {
+    for (const side of [-halfW - 22, halfW + 22]) {
       const light = corner(along, side);
-      if (light) {
-        ctx.beginPath();
-        ctx.arc(light.x, light.y, clamp(2400 / light.dist, 1.6, 4.4), 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.beginPath();
+      ctx.arc(light.x, light.y, clamp(2600 / light.dist, 1.5, 4.2), 0, Math.PI * 2);
+      ctx.fill();
     }
+  }
+
+  const centre = projectWorldPoint(state, runway.x, runway.y, 0);
+  if (!centre || dist > 5200 || Math.abs(centre.offNoseDeg) > 46) return;
+  // Runway number painted near the far threshold, lying along the strip.
+  const farCentre = corner(half - 190, 0);
+  const nearCentre = corner(-half + 190, 0);
+  const stripAngle = Math.atan2(farCentre.y - nearCentre.y, farCentre.x - nearCentre.x);
+  const numberSize = clamp(52000 / dist, 11, 30);
+  ctx.save();
+  ctx.translate(farCentre.x, farCentre.y);
+  ctx.rotate(stripAngle + Math.PI / 2);
+  ctx.font = `800 ${Math.round(numberSize)}px "Arial Narrow", Arial, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(244,247,250,0.95)';
+  ctx.fillText(String(Math.round(runway.headingDeg / 10) % 36 || 36).padStart(2, '0'), 0, 0);
+  ctx.restore();
+
+  // Name pill clear of the strip: beside it when aligned, above it when crossing.
+  const aligned = Math.abs(wrapAngleDeg(runway.headingDeg - state.pilot.headingDeg)) < 38;
+  const labelX = clamp(farCentre.x + (aligned ? -188 : -34), 140, FIELD.width - 140);
+  const labelY = clamp(farCentre.y - 46, 96, FIELD.height - 110);
+  const label = `${island.name} STRIP · RWY ${String(Math.round(runway.headingDeg / 10) % 36 || 36).padStart(2, '0')}`;
+  ctx.font = '700 15px "Arial Narrow", Arial, sans-serif';
+  const w = ctx.measureText(label).width + 26;
+  ctx.fillStyle = 'rgba(8,14,24,0.78)';
+  roundedPanel(ctx, labelX - w / 2, labelY - 14, w, 28, 14);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,217,138,0.85)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = '#ffd98a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, labelX, labelY + 0.5);
+  void weather;
+}
+
+
+/** Soft cloud shadows drifting on the sea and islands: depth you can read. */
+function drawCloudShadowsOnSea(ctx, state) {
+  for (const cloud of state.decor.clouds) {
+    const point = projectWorldPoint(state, cloud.x, cloud.y, 0);
+    if (!point || point.dist > 9500 || point.dist < 700) continue;
+    const rx = clamp(cloud.scale * 340000 / point.dist, 26, 230);
+    ctx.fillStyle = 'rgba(10,24,38,0.16)';
+    ctx.beginPath();
+    ctx.ellipse(point.x + rx * 0.24, point.y, rx, rx * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
 function drawWorldClouds(ctx, state, weather) {
   const sorted = state.decor.clouds
     .map((cloud) => ({ cloud, point: projectWorldPoint(state, cloud.x, cloud.y, cloud.altitudeFt) }))
-    .filter((entry) => entry.point && entry.point.dist < 11000 && entry.point.dist > 420)
+    .filter((entry) => entry.point && entry.point.dist < 11500 && entry.point.dist > 420)
     .sort((a, b) => b.point.dist - a.point.dist);
   for (const { cloud, point } of sorted.slice(0, 12)) {
-    const scale = clamp(cloud.scale * 30000 / point.dist, 14, 138);
+    const scale = clamp(cloud.scale * 30000 / point.dist, 14, 132);
     drawCloudCluster(ctx, point.x, point.y, scale, weather, clamp(1.15 - point.dist / 12000, 0.35, 0.96));
   }
 }
@@ -383,8 +713,425 @@ function drawCarrierInWorld(ctx, state, weather) {
   const carrier = state.carrier;
   const point = projectWorldPoint(state, carrier.x, carrier.y, 0);
   if (!point) return;
-  const scale = clamp(380000 / point.dist, 30, 380);
+  const scale = clamp(540000 / point.dist, 34, 400);
   drawCarrier(ctx, point.x, point.y, scale, carrier.headingDeg - state.pilot.headingDeg, weather, state.time);
+}
+
+function drawAirshipInWorld(ctx, state, weather) {
+  const airship = state.airship;
+  const point = projectWorldPoint(state, airship.x, airship.y, airship.altitudeFt);
+  if (!point) return;
+  const scale = clamp(330000 / point.dist, 40, 430);
+  drawAirship(ctx, point.x, point.y, scale, state.weather === 'night', state.time);
+}
+
+/** Target rings as perspective ellipses ahead of the nose, chevrons showing the way. */
+function drawRingCourse(ctx, state) {
+  const next = state.rings.find((ring) => !ring.passed);
+  const sorted = [...state.rings].sort((a, b) =>
+    distanceM(state.pilot.x, state.pilot.y, b.x, b.y) - distanceM(state.pilot.x, state.pilot.y, a.x, a.y));
+  for (const ring of sorted) {
+    const point = projectWorldPoint(state, ring.x, ring.y, ring.altitudeFt);
+    if (!point) continue;
+    const radius = clamp(150000 / point.dist, 12, 205);
+    const radiusX = radius * 0.66;
+    const isNext = ring === next;
+    ctx.save();
+    ctx.globalAlpha = ring.passed ? 0.28 : 1;
+    ctx.strokeStyle = isNext ? '#ffc95e' : 'rgba(255,201,94,0.55)';
+    ctx.lineWidth = clamp(radius * 0.085, 2.4, 12);
+    ctx.shadowColor = 'rgba(255,180,60,0.8)';
+    ctx.shadowBlur = isNext ? 18 : 6;
+    ctx.beginPath();
+    ctx.ellipse(point.x, point.y, radiusX, radius, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(255,243,196,0.9)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 9]);
+    ctx.lineDashOffset = -state.time * 26;
+    ctx.beginPath();
+    ctx.ellipse(point.x, point.y, radiusX, radius, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (radius > 34) {
+      ctx.fillStyle = isNext ? '#ffc95e' : 'rgba(255,201,94,0.6)';
+      for (const side of [-1, 1]) {
+        const cx = point.x + side * radiusX;
+        ctx.beginPath();
+        ctx.moveTo(cx - side * 7, point.y - 11);
+        ctx.lineTo(cx + side * 9, point.y);
+        ctx.lineTo(cx - side * 7, point.y + 11);
+        ctx.lineTo(cx - side * 2, point.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+      const label = state.rings.length > 1
+        ? `RING ${state.rings.indexOf(ring) + 1}/${state.rings.length}`
+        : `RING ${state.rings.indexOf(ring) + 1}`;
+      ctx.font = '700 15px "Arial Narrow", Arial, sans-serif';
+      const w = ctx.measureText(label).width + 24;
+      const labelY = point.y - radius - 20;
+      ctx.fillStyle = 'rgba(8,14,24,0.78)';
+      roundedPanel(ctx, point.x - w / 2, labelY - 13, w, 26, 13);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,201,94,0.8)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#ffd98a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, point.x, labelY + 0.5);
+    }
+    ctx.restore();
+  }
+}
+
+function drawEnemyFighters(ctx, state) {
+  const sorted = state.enemies.filter((e) => e.alive).sort((a, b) =>
+    distanceM(state.pilot.x, state.pilot.y, b.x, b.y) - distanceM(state.pilot.x, state.pilot.y, a.x, a.y));
+  for (const enemy of sorted) {
+    const point = projectWorldPoint(state, enemy.x, enemy.y, enemy.altitudeFt);
+    if (!point) continue;
+    const scale = clamp(98000 / point.dist, 12, 118);
+    const yaw = Math.sin(wrapAngleDeg(enemy.headingDeg - state.pilot.headingDeg) * DEG);
+    drawChaseAircraft(ctx, point.x, point.y, scale, enemy.rollDeg,
+      { body: '#3d5a66', accent: '#e8875a', trim: '#1d3038', silhouette: 2 }, state.time, false, yaw);
+  }
+}
+
+function drawAllyPlane(ctx, state) {
+  const ally = state.ally;
+  const point = projectWorldPoint(state, ally.x, ally.y, ally.altitudeFt);
+  if (!point) return;
+  const scale = clamp(98000 / point.dist, 12, 112);
+  const yaw = Math.sin(wrapAngleDeg(ally.headingDeg - state.pilot.headingDeg) * DEG);
+  drawChaseAircraft(ctx, point.x, point.y, scale, ally.rollDeg,
+    { body: '#e8e2d4', accent: '#2e7d8c', trim: '#b3232e', silhouette: 1 }, state.time, false, yaw);
+}
+
+/** The hero's shadow racing over sea and fields below, offset toward the sun side. */
+function drawHeroGroundShadow(ctx, state, heroX, heroY, heroScale) {
+  const altitudeRatio = clamp(state.pilot.altitudeFt / 9000, 0.25, 1);
+  const shadowX = heroX + heroScale * 0.42;
+  const shadowY = heroY + heroScale * 0.88;
+  ctx.save();
+  ctx.fillStyle = `rgba(8,18,30,${0.22 - altitudeRatio * 0.09})`;
+  for (const [rx, ry, alpha] of [[0.86, 0.15, 0.5], [0.62, 0.11, 0.7], [0.4, 0.08, 0.9]]) {
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.ellipse(shadowX, shadowY, heroScale * rx, heroScale * ry, -state.pilot.rollDeg * 0.3 * DEG, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/** Twin contrail ribbons curling from the chase view's raised wingtips. */
+function drawWingtipContrails(ctx, state, heroX, heroY, heroScale, rollDeg) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  const bank = rollDeg * 0.55 * DEG;
+  for (const side of [-1, 1]) {
+    const tipLocalX = side * heroScale * 0.99;
+    const tipLocalY = -heroScale * 0.21;
+    const tipX = heroX + tipLocalX * Math.cos(bank) - tipLocalY * Math.sin(bank);
+    const tipY = heroY + tipLocalX * Math.sin(bank) + tipLocalY * Math.cos(bank);
+    for (let layer = 0; layer < 3; layer++) {
+      ctx.strokeStyle = `rgba(255,244,226,${0.32 - layer * 0.09})`;
+      ctx.lineWidth = 6.5 - layer * 1.7;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.bezierCurveTo(
+        tipX + side * 40, tipY + 58,
+        tipX + side * 118, tipY + 88 + Math.sin(state.time * 1.3 + side) * 7,
+        tipX + side * 224, tipY + 158,
+      );
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * A dieselpunk prop-fighter from behind and above in three-quarter chase view:
+ * dihedral wings with panel lines, invasion stripes and foreshortened roundels, a
+ * shaded fuselage under a glass canopy, tail fin and stabilisers, exhaust flames,
+ * underwing missiles and a translucent prop disc at the nose. The hero flies it
+ * detailed; enemies and the mail plane fly the same built shape at distance.
+ */
+export function drawChaseAircraft(ctx, x, y, scale, rollDeg, colors, time, detailed, yaw = 0.18) {
+  const silhouette = colors.silhouette ?? 0;
+  const span = [1, 1.1, 0.9, 0.96][silhouette];
+  const noseX = yaw * 0.13;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rollDeg * 0.55 * DEG);
+  ctx.scale(scale, scale);
+
+  const wingShape = (side) => {
+    const tipX = side * span * (1 - side * yaw * 0.07);
+    ctx.beginPath();
+    ctx.moveTo(side * 0.09, -0.13);
+    ctx.lineTo(tipX, -0.31);
+    ctx.quadraticCurveTo(tipX + side * 0.035, -0.24, tipX - side * 0.02, -0.13);
+    ctx.lineTo(side * 0.11, 0.2);
+    ctx.closePath();
+    return tipX;
+  };
+
+  // Underwing stores first, so the wing root overlaps their rails.
+  if (detailed) {
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = '#c9a24d';
+      ctx.fillRect(side * 0.44 - 0.014, 0.02, 0.028, 0.1);
+      ctx.fillStyle = '#eef1f5';
+      roundedPanel(ctx, side * 0.44 - 0.038, -0.05, 0.076, 0.3, 0.032);
+      ctx.fill();
+      ctx.fillStyle = '#b3232e';
+      ctx.beginPath();
+      ctx.moveTo(side * 0.44 - 0.038, -0.05);
+      ctx.lineTo(side * 0.44, -0.14);
+      ctx.lineTo(side * 0.44 + 0.038, -0.05);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#39424f';
+      ctx.fillRect(side * 0.44 - 0.075, 0.19, 0.15, 0.045);
+    }
+  }
+
+  // Tailplane with cream tips, low behind the fuselage.
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = shadeColor(colors.body, -16);
+    ctx.beginPath();
+    ctx.moveTo(side * 0.05, 0.3);
+    ctx.lineTo(side * 0.47, 0.2);
+    ctx.quadraticCurveTo(side * 0.5, 0.26, side * 0.45, 0.31);
+    ctx.lineTo(side * 0.06, 0.42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = colors.accent;
+    ctx.beginPath();
+    ctx.moveTo(side * 0.36, 0.225);
+    ctx.lineTo(side * 0.47, 0.2);
+    ctx.quadraticCurveTo(side * 0.5, 0.26, side * 0.45, 0.31);
+    ctx.lineTo(side * 0.36, 0.325);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Dihedral wings: lit top surface, dark trailing edge, stripes, roundels, guns.
+  for (const side of [-1, 1]) {
+    const tipX = wingShape(side);
+    const wingGradient = ctx.createLinearGradient(0, -0.34, 0, 0.24);
+    wingGradient.addColorStop(0, shadeColor(colors.body, 42));
+    wingGradient.addColorStop(0.55, colors.body);
+    wingGradient.addColorStop(1, shadeColor(colors.body, -40));
+    ctx.fillStyle = wingGradient;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(16,18,28,0.5)';
+    ctx.lineWidth = 0.014;
+    ctx.stroke();
+    ctx.save();
+    wingShape(side);
+    ctx.clip();
+    ctx.fillStyle = colors.accent;
+    ctx.fillRect(side > 0 ? span * 0.54 : -span * 0.72, -0.42, span * 0.18, 0.72);
+    ctx.fillStyle = colors.trim;
+    ctx.fillRect(side > 0 ? span * 0.87 : -span * 1.04, -0.42, span * 0.17, 0.72);
+    ctx.strokeStyle = 'rgba(16,18,28,0.34)';
+    ctx.lineWidth = 0.01;
+    for (const rib of [0.3, 0.46, 0.8]) {
+      ctx.beginPath();
+      ctx.moveTo(side * span * rib, -0.34);
+      ctx.lineTo(side * span * rib, 0.24);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(side * 0.14, 0.1);
+    ctx.lineTo(tipX - side * 0.04, -0.1);
+    ctx.stroke();
+    ctx.restore();
+    // Rim light on the leading edge.
+    ctx.strokeStyle = 'rgba(255,224,170,0.55)';
+    ctx.lineWidth = 0.016;
+    ctx.beginPath();
+    ctx.moveTo(side * 0.09, -0.13);
+    ctx.lineTo(tipX, -0.31);
+    ctx.stroke();
+    // Foreshortened roundel.
+    ctx.fillStyle = colors.accent;
+    ctx.beginPath();
+    ctx.ellipse(side * span * 0.76, -0.185, 0.092, 0.052, side * -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = colors.body === '#b3232e' || colors.body === '#8f1d27' ? '#2e7d8c' : '#b3232e';
+    ctx.beginPath();
+    ctx.ellipse(side * span * 0.76, -0.185, 0.048, 0.027, side * -0.18, 0, Math.PI * 2);
+    ctx.fill();
+    // Gun barrels in the leading edge and a lit wingtip.
+    ctx.strokeStyle = '#22262f';
+    ctx.lineWidth = 0.02;
+    for (const gunAt of [0.34, 0.5]) {
+      ctx.beginPath();
+      ctx.moveTo(side * span * gunAt, -0.13 - gunAt * 0.17);
+      ctx.lineTo(side * span * gunAt + side * 0.012, -0.21 - gunAt * 0.17);
+      ctx.stroke();
+    }
+    ctx.fillStyle = side < 0 ? '#ff5348' : '#59ff8a';
+    ctx.beginPath();
+    ctx.arc(tipX - side * 0.015, -0.22, 0.022, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Prop blur disc behind the nose.
+  ctx.fillStyle = 'rgba(230,238,248,0.1)';
+  ctx.beginPath();
+  ctx.ellipse(noseX, -0.62, 0.3, 0.29, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(240,246,252,0.42)';
+  ctx.lineWidth = 0.016;
+  ctx.beginPath();
+  ctx.ellipse(noseX, -0.62, 0.3, 0.29, 0, Math.PI * 0.9, Math.PI * 1.95);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(43,47,58,0.4)';
+  ctx.lineWidth = 0.028;
+  for (let blade = 0; blade < 3; blade++) {
+    const angle = time * 30 + blade * Math.PI * 2 / 3;
+    ctx.beginPath();
+    ctx.moveTo(noseX, -0.62);
+    ctx.lineTo(noseX + Math.cos(angle) * 0.27, -0.62 + Math.sin(angle) * 0.26);
+    ctx.stroke();
+  }
+
+  // Fuselage: narrow at the prop, deep at the canopy, tapering to the tail.
+  const bodyGradient = ctx.createLinearGradient(-0.18, 0, 0.2, 0);
+  bodyGradient.addColorStop(0, shadeColor(colors.body, -44));
+  bodyGradient.addColorStop(0.45, shadeColor(colors.body, 30));
+  bodyGradient.addColorStop(1, shadeColor(colors.body, -26));
+  ctx.fillStyle = bodyGradient;
+  ctx.beginPath();
+  ctx.moveTo(noseX - 0.075, -0.66);
+  ctx.quadraticCurveTo(noseX - 0.16, -0.42, -0.155, -0.08);
+  ctx.quadraticCurveTo(-0.14, 0.24, -0.055, 0.45);
+  ctx.lineTo(0.055, 0.45);
+  ctx.quadraticCurveTo(0.14, 0.24, 0.155, -0.08);
+  ctx.quadraticCurveTo(noseX + 0.16, -0.42, noseX + 0.075, -0.66);
+  ctx.quadraticCurveTo(noseX, -0.72, noseX - 0.075, -0.66);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(16,18,28,0.45)';
+  ctx.lineWidth = 0.013;
+  ctx.stroke();
+  // Cream spine stripe and panel arcs.
+  ctx.fillStyle = colors.accent;
+  ctx.beginPath();
+  ctx.moveTo(noseX - 0.032, -0.64);
+  ctx.quadraticCurveTo(-0.04, -0.2, -0.03, 0.3);
+  ctx.lineTo(0.03, 0.3);
+  ctx.quadraticCurveTo(0.04, -0.2, noseX + 0.032, -0.64);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(16,18,28,0.32)';
+  ctx.lineWidth = 0.01;
+  for (const panelY of [-0.44, 0.16, 0.32]) {
+    ctx.beginPath();
+    ctx.ellipse(panelY < 0 ? noseX * 0.6 : 0, panelY, panelY < 0 ? 0.125 : 0.105, 0.035, 0, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+  }
+
+  // Exhaust stacks with flickering flame tips.
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = '#2b2f3a';
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(side * 0.155, -0.4 + i * 0.085, 0.026, 0.045, side * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (detailed) {
+      const flicker = 0.75 + 0.25 * Math.sin(time * 34 + side * 2.1);
+      ctx.fillStyle = `rgba(255,154,60,${0.5 * flicker})`;
+      ctx.beginPath();
+      ctx.moveTo(side * 0.16, -0.3);
+      ctx.lineTo(side * 0.21, -0.16 + 0.05 * flicker);
+      ctx.lineTo(side * 0.13, -0.18);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Tail fin with rudder stripes and roundel, rising behind the canopy.
+  ctx.fillStyle = shadeColor(colors.body, -8);
+  ctx.beginPath();
+  ctx.moveTo(-0.045, 0.45);
+  ctx.quadraticCurveTo(-0.07, 0.02, -0.005, -0.1);
+  ctx.quadraticCurveTo(0.07, 0.02, 0.06, 0.45);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(16,18,28,0.45)';
+  ctx.lineWidth = 0.012;
+  ctx.stroke();
+  ctx.fillStyle = colors.trim;
+  ctx.beginPath();
+  ctx.moveTo(0.018, 0.45);
+  ctx.quadraticCurveTo(0.035, 0.1, 0.06, 0.45);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = colors.accent;
+  ctx.fillRect(-0.052, 0.3, 0.112, 0.045);
+  ctx.beginPath();
+  ctx.ellipse(-0.008, 0.13, 0.026, 0.05, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Glass canopy: sky reflection, frame, helmet and glint.
+  const canopy = ctx.createLinearGradient(-0.1, -0.38, 0.12, 0.02);
+  canopy.addColorStop(0, '#d8f2f8');
+  canopy.addColorStop(0.45, '#3d8cae');
+  canopy.addColorStop(1, '#14384f');
+  ctx.fillStyle = canopy;
+  ctx.beginPath();
+  ctx.ellipse(noseX * 0.55, -0.17, 0.104, 0.215, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = colors.trim;
+  ctx.lineWidth = 0.02;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(20,24,34,0.55)';
+  ctx.lineWidth = 0.012;
+  ctx.beginPath();
+  ctx.ellipse(noseX * 0.55, -0.17, 0.104, 0.215, 0, Math.PI * 1.05, Math.PI * 1.95);
+  ctx.stroke();
+  ctx.fillStyle = '#f2e3c2';
+  ctx.beginPath();
+  ctx.arc(noseX * 0.55, -0.06, 0.052, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#b3232e';
+  ctx.beginPath();
+  ctx.arc(noseX * 0.55, -0.06, 0.052, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.beginPath();
+  ctx.ellipse(noseX * 0.55 - 0.038, -0.29, 0.026, 0.085, 0.35, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Spinner cone over the prop hub.
+  ctx.fillStyle = colors.accent;
+  ctx.beginPath();
+  ctx.ellipse(noseX, -0.64, 0.062, 0.085, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = colors.trim;
+  ctx.beginPath();
+  ctx.arc(noseX, -0.66, 0.026, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawHeroAircraft(ctx, x, y, scale, rollDeg, plane, time) {
+  drawChaseAircraft(ctx, x, y, scale, rollDeg, plane, time, true, 0.18);
+}
+
+function drawForegroundCloudWisps(ctx, state, weather) {
+  drawCloudCluster(ctx, -70, 724, 128, weather, 0.42);
+  drawCloudCluster(ctx, 1360, 732, 146, weather, 0.4);
+  drawCloudCluster(ctx, 1210, 682, 66, weather, 0.24);
+  void state;
 }
 
 /** The raider carrier: long deck, island tower, parked planes, foam wake. */
@@ -469,14 +1216,6 @@ function drawMiniPlaneSilhouette(ctx, x, y, size, color) {
   ctx.ellipse(x, y, size * 0.32, size * 0.14, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillRect(x - size * 0.08, y - size * 0.62, size * 0.16, size * 1.24);
-}
-
-function drawAirshipInWorld(ctx, state, weather) {
-  const airship = state.airship;
-  const point = projectWorldPoint(state, airship.x, airship.y, airship.altitudeFt);
-  if (!point) return;
-  const scale = clamp(330000 / point.dist, 40, 430);
-  drawAirship(ctx, point.x, point.y, scale, state.weather === 'night', state.time);
 }
 
 /** The raider airship boss: striped envelope, fins, lit gondola, turrets, searchlights. */
@@ -615,88 +1354,6 @@ function drawGroundTargets(ctx, state, weather) {
   }
 }
 
-function drawRingCourse(ctx, state) {
-  const next = state.rings.find((ring) => !ring.passed);
-  const sorted = [...state.rings].sort((a, b) =>
-    distanceM(state.pilot.x, state.pilot.y, b.x, b.y) - distanceM(state.pilot.x, state.pilot.y, a.x, a.y));
-  for (const ring of sorted) {
-    const point = projectWorldPoint(state, ring.x, ring.y, ring.altitudeFt);
-    if (!point) continue;
-    const radius = clamp(150000 / point.dist, 12, 210);
-    const isNext = ring === next;
-    ctx.save();
-    ctx.globalAlpha = ring.passed ? 0.28 : 1;
-    ctx.strokeStyle = isNext ? '#ffc95e' : 'rgba(255,201,94,0.55)';
-    ctx.lineWidth = clamp(radius * 0.09, 2.4, 13);
-    ctx.shadowColor = 'rgba(255,180,60,0.8)';
-    ctx.shadowBlur = isNext ? 18 : 6;
-    ctx.beginPath();
-    ctx.ellipse(point.x, point.y, radius * 0.82, radius, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(255,243,196,0.9)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([7, 9]);
-    ctx.lineDashOffset = -state.time * 26;
-    ctx.beginPath();
-    ctx.ellipse(point.x, point.y, radius * 0.82, radius, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    if (radius > 34) {
-      // Chevrons on the rim point the way through; a pill names the ring above it.
-      ctx.fillStyle = isNext ? '#ffc95e' : 'rgba(255,201,94,0.6)';
-      for (const side of [-1, 1]) {
-        const cx = point.x + side * radius * 0.82;
-        ctx.beginPath();
-        ctx.moveTo(cx - side * 7, point.y - 11);
-        ctx.lineTo(cx + side * 9, point.y);
-        ctx.lineTo(cx - side * 7, point.y + 11);
-        ctx.lineTo(cx - side * 2, point.y);
-        ctx.closePath();
-        ctx.fill();
-      }
-      const label = state.rings.length > 1
-        ? `RING ${state.rings.indexOf(ring) + 1}/${state.rings.length}`
-        : `RING ${state.rings.indexOf(ring) + 1}`;
-      ctx.font = '700 15px "Arial Narrow", Arial, sans-serif';
-      const w = ctx.measureText(label).width + 24;
-      const labelY = point.y - radius - 20;
-      ctx.fillStyle = 'rgba(8,14,24,0.78)';
-      roundedPanel(ctx, point.x - w / 2, labelY - 13, w, 26, 13);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,201,94,0.8)';
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-      ctx.fillStyle = '#ffd98a';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, point.x, labelY + 0.5);
-    }
-    ctx.restore();
-  }
-}
-
-function drawEnemyFighters(ctx, state) {
-  const sorted = state.enemies.filter((e) => e.alive).sort((a, b) =>
-    distanceM(state.pilot.x, state.pilot.y, b.x, b.y) - distanceM(state.pilot.x, state.pilot.y, a.x, a.y));
-  for (const enemy of sorted) {
-    const point = projectWorldPoint(state, enemy.x, enemy.y, enemy.altitudeFt);
-    if (!point) continue;
-    const scale = clamp(118000 / point.dist, 13, 150);
-    drawFighterPlane(ctx, point.x, point.y, scale, enemy.rollDeg,
-      { body: '#3d5a66', accent: '#e8875a', trim: '#1d3038', silhouette: 2 }, state.time, false);
-  }
-}
-
-function drawAllyPlane(ctx, state) {
-  const ally = state.ally;
-  const point = projectWorldPoint(state, ally.x, ally.y, ally.altitudeFt);
-  if (!point) return;
-  const scale = clamp(118000 / point.dist, 13, 140);
-  drawFighterPlane(ctx, point.x, point.y, scale, ally.rollDeg,
-    { body: '#e8e2d4', accent: '#2e7d8c', trim: '#b3232e', silhouette: 1 }, state.time, false);
-}
-
 /**
  * Project a missile from the chase camera sitting behind and above the pilot, not from
  * the pilot's own seat: a missile 300 m away otherwise swings to the frame edge, while
@@ -817,30 +1474,6 @@ function drawParticles(ctx, state) {
     ctx.fill();
     ctx.restore();
   }
-}
-
-/** Twin contrail ribbons curling from the hero's wingtips: motion in a still frame. */
-function drawContrails(ctx, state, heroX, heroY, heroScale, rollDeg) {
-  ctx.save();
-  ctx.lineCap = 'round';
-  const bank = rollDeg * DEG;
-  for (const side of [-1, 1]) {
-    const tipX = heroX + Math.cos(bank) * side * heroScale * 0.98 - Math.sin(bank) * heroScale * 0.1;
-    const tipY = heroY + Math.sin(bank) * side * heroScale * 0.98 + Math.cos(bank) * heroScale * 0.1;
-    for (let layer = 0; layer < 3; layer++) {
-      ctx.strokeStyle = `rgba(255,244,226,${0.34 - layer * 0.09})`;
-      ctx.lineWidth = 7 - layer * 1.8;
-      ctx.beginPath();
-      ctx.moveTo(tipX, tipY);
-      ctx.bezierCurveTo(
-        tipX + side * 46, tipY + 66,
-        tipX + side * 128, tipY + 96 + Math.sin(state.time * 1.3 + side) * 7,
-        tipX + side * 238, tipY + 168,
-      );
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
 }
 
 /**
@@ -1046,17 +1679,6 @@ export function drawFighterPlane(ctx, x, y, scale, rollDeg, colors, time, detail
   ctx.arc(0, -bodyLength * 0.74, 0.032, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-}
-
-export function drawHeroAircraft(ctx, x, y, scale, rollDeg, plane, time) {
-  drawFighterPlane(ctx, x, y, scale, rollDeg, plane, time, true);
-}
-
-function drawForegroundCloudWisps(ctx, state, weather) {
-  drawCloudCluster(ctx, -60, 716, 150, weather, 0.5);
-  drawCloudCluster(ctx, 1350, 726, 170, weather, 0.46);
-  drawCloudCluster(ctx, 1180, 668, 84, weather, 0.3);
-  void state;
 }
 
 function drawRainStreaks(ctx, state) {
